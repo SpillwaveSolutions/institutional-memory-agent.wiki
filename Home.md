@@ -12,6 +12,7 @@ An agent that **gets sharper across sessions**. We built it at a partner hackath
 | [[The Project]] | What we built, how to run it, and real results from sessions 1 and 2 |
 | [[The Design]] | Architecture, runtime flows, memory layout, and decisions, with figures |
 | [Next Steps: Second Brain](Next-Steps-Second-Brain) | Rick's second brain (PKC + OKF) as the memory store: results, tradeoffs, stretch goals |
+| [Retrieval Evals](Retrieval-Evals) | Lab 1 eval patterns applied: ground-truth questions, code + LLM-judge graders, self-improvement loops for both memory backends |
 
 **Quick start**
 
