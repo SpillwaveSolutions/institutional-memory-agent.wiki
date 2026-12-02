@@ -1,6 +1,6 @@
 # Retrieval Evals: two memory backends, one eval, self-improvement loops
 
-> **Status: intermediate results** (updated 2026-12-02, loops still running). Final tables land here when both loops stop.
+> **Status:** second-brain loop **finished** (stop rule hit after loop 7, best composite 0.968). Main loop still running (best 0.993). Updated 2026-12-02.
 
 ## The self-improving loop
 
@@ -27,7 +27,7 @@ flowchart LR
 4. **One change per loop.** It can be a prompt rule, a tool, a memory-writing rule (re-ingest) or a layout change. The judge's reasons for the misses pick the next change.
 5. **Keep only if the composite rises by at least 0.02** over the best so far. That margin absorbs single-run judge noise. Otherwise the change is reverted.
 6. **Stop rule.** Stop after 3 loops in a row with no gain, or after 10 loops.
-7. **At the quality ceiling, optimise cost and latency.** Once the composite is near 1.0, a change is kept only if the composite stays within 0.01 of the best and p50 latency or $/question drops by 10% or more.
+7. **At the quality ceiling, optimise cost and latency.** Once the composite reaches about 0.99, a change is kept only if the composite stays within 0.01 of the best and p50 latency or $/question drops by 10% or more.
 8. **Noise check.** Rerun the best config, or re-ingest with an unchanged prompt, to see how much the score moves on its own before trusting a gain.
 
 
@@ -70,7 +70,9 @@ Agent: Sonnet 5.5. Judge: Opus 5.5, one call per question, ground-truth docs cac
 | 4 | Preload the overview into the first turn (no `brain_overview` call) | Every question spent its first round trip on the overview | ❌ no (−0.022) | 0.949 | 0.000 | 0.889 | 0.944 | 1.000 | 5.6 | 0.022 | 1.6 | 0.946 |
 | 5 | Tool output: strip bookkeeping frontmatter (last_verified, timestamp, author) from reads | Remove the metadata the agent quoted as facts at the source | ❌ no (tie) | 0.949 | 0.000 | 1.000 | 0.944 | 0.976 | 7.2 | **0.016** | 2.9 | 0.968 |
 | noise | Re-ingest sessions 1 and 2 with the **unchanged** prompt, then loop 3 config | Noise check on ingestion | not counted | 0.949 | 0.000 | 0.833 | 0.889 | 0.976 | 7.3 | 0.017 | 2.8 | 0.924 |
-| 7 | Memory write rule (main's loop 2 idea): record every policy, norm, roster and ownership table in full, every stated reason, no inferences; re-ingested | Remaining misses are write-time gaps (auth-service team and tech lead, a dropped reason) | running | | | | | | | | | |
+| 7 | Memory write rule (main's loop 2 idea): record every policy, norm, roster and ownership table in full, every stated reason, no inferences; re-ingested | Remaining misses are write-time gaps (auth-service team and tech lead, a dropped reason) | ❌ no (−0.019) | **0.983** | 0.000 | 0.833 | 0.944 | 1.000 | 7.0 | 0.016 | 2.7 | 0.949 |
+
+**Stopped after loop 7:** loops 4, 5 and 7 were three in a row with no gain (the noise check isn't counted). **Final config = loop 3:** loop 1's precision prompt plus `brain_read_many`. That's 0.913 → **0.968**, with precision 0.72 → 1.00, recall 0.95, zero stale citations, about 6 s and $0.02 per question.
 
 ### Main (memory store)
 
@@ -81,12 +83,13 @@ Agent: Sonnet 5.5. Judge: Opus 5.5, one call per question, ground-truth docs cac
 | 2 | Memory write rule: record every policy, norm, roster and ownership table; no inferences; re-ingested | ✅ **yes (+0.199)** | 0.983 | 0.000 | 1.000 | 1.000 | – | 8.9 | 0.018 | **0.993** |
 | 3 | Prompt: self-check each sentence against memory | ✅ yes (ceiling rule: faster and cheaper) | 0.983 | 0.000 | 1.000 | 1.000 | – | 7.5 | 0.016 | 0.993 |
 | 4 | Prompt: read every memory file in full | ❌ no (quality dropped) | 0.966 | 0.000 | 0.944 | 1.000 | – | 6.0 | 0.017 | 0.975 |
+| 5 | Index: INDEX.md (file → headings), read it first | ✅ yes (ceiling rule: cheaper) | 0.983 | 0.000 | 1.000 | 1.000 | – | 6.8 | 0.013 | 0.993 |
 
-## What we see so far
+## What we learned
 
 - **Neither version cites stale policy.** Staleness is 0 on all 11 traps for both. Supersession works in both: the memory store did it in prose, the brain did it with `truth_state: superseded` and a `supersedes` edge.
 - **The biggest win for main was at write time, not read time.** Main's baseline (0.794) lost facts because they were never written to memory. A coverage rule at ingestion took it to **0.993** in one loop. Retrieval quality is capped by what was remembered.
-- **The second brain started higher.** Baseline recall was 0.95 against 0.76, and correctness 0.94 against 0.78. Typed concepts with one-line descriptions let the agent pick the right concept to read. Its remaining misses are also write-time gaps, so loop 7 tries main's write rule.
+- **The second brain started higher.** Baseline recall was 0.95 against 0.76, and correctness 0.94 against 0.78. Typed concepts with one-line descriptions let the agent pick the right concept to read. Its remaining misses were also write-time gaps. Main's write rule (loop 7) raised its recall to 0.983, the same as main's, but the fuller notes gave the agent more to paraphrase loosely ("held" instead of "written" within 48 hours, a co-owner named as "the contact for questions"), so precision fell and the loop rejected it.
 - **Ingestion is noisy.** Re-ingesting with the same prompt moved the second brain's composite from 0.968 to 0.924. That's why the loop keeps a 0.02 margin and why write-rule changes need a noise check.
 - **Precision is the shared weak spot.** Both baselines invent details. On the brain the cause was the agent quoting frontmatter (`last_verified: 2026-12-02`, a people page's `owner` field) as facts. One prompt rule fixed most of it (0.72 → 0.89).
 - **Batched reads won on quality, not speed.** `brain_read_many` (loop 3) kept the agent choosing what to read and reached zero invented claims on all 18 answers, for a best composite of 0.968. p50 stayed about 6 s because the model turns, not host reads, dominate a short retrieval session.
