@@ -2,13 +2,36 @@
 
 > **Status: intermediate results** (updated 2026-12-02, loops still running). Final tables land here when both loops stop.
 
-We used the **Basecamp Lab 1 eval patterns** to measure how well the Institutional Memory Agent *retrieves* what it learned, and then let a loop improve it:
+## The self-improving loop
 
-1. **Ground-truth question set.** 18 questions, 59 expected facts, 11 stale-fact traps (`eval/retrieval/questions.json`).
-2. **Graders.** Cheap **code checks** (keyword recall, latency, cost, tool calls) plus an **LLM judge** (Opus 5.5, structured output) that marks each expected fact, lists stale facts cited as current, and lists invented claims.
-3. **Scored baseline.** Loop 0 is unchanged config.
-4. **Loop engineering with a stop rule.** One change per loop. Keep it only if the composite gains at least 0.02 over the best so far. Stop after 3 loops in a row without a gain, or after 10 loops.
-5. **Per-loop tables** (below) for both versions.
+The agent doesn't get better by us eyeballing answers. A loop changes one thing, measures it against fixed ground truth, and keeps the change only if the number goes up. These are the **Basecamp Lab 1 eval patterns** wired into a loop:
+
+```mermaid
+flowchart LR
+  Q[(Fixed ground truth<br/>18 questions, 59 facts,<br/>11 stale traps)] --> R
+  B[Baseline config<br/>loop 0] --> R[Run all 18 questions<br/>new session each, no docs,<br/>memory read-only]
+  R --> G[Graders<br/>code checks + Opus 5.5 judge]
+  G --> S[Composite score<br/>+ latency + $/question]
+  S --> D{Gain of 0.02 or more<br/>over the best so far?}
+  D -- yes --> K[Keep: new best config]
+  D -- no --> X[Revert to best]
+  K --> C{3 loops in a row with no gain,<br/>or 10 loops?}
+  X --> C
+  C -- no --> H[Diagnose misses from the judge's reasons<br/>propose ONE change] --> R
+  C -- yes --> E[Stop and report the table]
+```
+
+1. **Fixed ground-truth question set.** 18 questions with 59 expected facts and 11 stale-fact traps (`eval/retrieval/questions.json`). It never changes between loops, so scores compare.
+2. **Graders.** Free, deterministic **code checks** (keyword recall, p50 latency, $/question, tool calls) plus an **LLM judge** (Opus 5.5, structured output). For each answer the judge marks every expected fact, lists superseded facts cited as current, lists invented claims, and gives a correct/incorrect verdict with its reason.
+3. **Composite score.** `0.4 × fact_recall + 0.2 × (1 − staleness) + 0.2 × precision + 0.2 × correctness`. One number decides keep or discard.
+4. **One change per loop.** It can be a prompt rule, a tool, a memory-writing rule (re-ingest) or a layout change. The judge's reasons for the misses pick the next change.
+5. **Keep only if the composite rises by at least 0.02** over the best so far. That margin absorbs single-run judge noise. Otherwise the change is reverted.
+6. **Stop rule.** Stop after 3 loops in a row with no gain, or after 10 loops.
+7. **At the quality ceiling, optimise cost and latency.** Once the composite is near 1.0, a change is kept only if the composite stays within 0.01 of the best and p50 latency or $/question drops by 10% or more.
+8. **Noise check.** Rerun the best config, or re-ingest with an unchanged prompt, to see how much the score moves on its own before trusting a gain.
+
+
+## Setup
 
 The same questions, judge prompt, metrics and loop rules run against both versions, so the numbers compare:
 
@@ -44,7 +67,10 @@ Agent: Sonnet 5.5. Judge: Opus 5.5, one call per question, ground-truth docs cac
 | 1 | Prompt: answer only from concept bodies, never quote frontmatter (last_verified, owner fields), no gap-filling, give complete lists | 5 of 18 baseline answers invented details, mostly bookkeeping metadata read as facts | ✅ yes (+0.033) | 0.949 | 0.000 | 0.889 | 0.944 | 0.976 | 6.9 | 0.017 | 3.6 | **0.946** |
 | 2 | Tools: `brain_context` returns every current concept in one call | Latency: one host round trip per read | ❌ no (−0.018) | 0.932 | 0.000 | 0.833 | 0.944 | 1.000 | **4.8** | 0.021 | **1.3** | 0.928 |
 | 3 | Tools: `brain_read_many` (batched reads of the concepts the agent picks) | Keep loop 2's fewer round trips but let the agent choose what to read | ✅ yes (+0.022) | 0.949 | 0.000 | **1.000** | 0.944 | 0.976 | 6.3 | 0.023 | 2.8 | **0.968** |
-| 4 | Preload the overview into the first turn (no `brain_overview` call) | Every question spent its first round trip on the overview | running | | | | | | | | | |
+| 4 | Preload the overview into the first turn (no `brain_overview` call) | Every question spent its first round trip on the overview | ❌ no (−0.022) | 0.949 | 0.000 | 0.889 | 0.944 | 1.000 | 5.6 | 0.022 | 1.6 | 0.946 |
+| 5 | Tool output: strip bookkeeping frontmatter (last_verified, timestamp, author) from reads | Remove the metadata the agent quoted as facts at the source | ❌ no (tie) | 0.949 | 0.000 | 1.000 | 0.944 | 0.976 | 7.2 | **0.016** | 2.9 | 0.968 |
+| noise | Re-ingest sessions 1 and 2 with the **unchanged** prompt, then loop 3 config | Noise check on ingestion | not counted | 0.949 | 0.000 | 0.833 | 0.889 | 0.976 | 7.3 | 0.017 | 2.8 | 0.924 |
+| 7 | Memory write rule (main's loop 2 idea): record every policy, norm, roster and ownership table in full, every stated reason, no inferences; re-ingested | Remaining misses are write-time gaps (auth-service team and tech lead, a dropped reason) | running | | | | | | | | | |
 
 ### Main (memory store)
 
@@ -52,11 +78,16 @@ Agent: Sonnet 5.5. Judge: Opus 5.5, one call per question, ground-truth docs cac
 |---|---|---|---|---|---|---|---|---|---|---|
 | 0 | Baseline: session-2 memory snapshot (4 files) | base | 0.763 | 0.000 | 0.667 | 0.778 | 0.833 | 7.8 | 0.023 | **0.794** |
 | 1 | Prompt: answer only from memory, no inferences | ❌ no (+0.016 < 0.02) | 0.746 | 0.000 | 0.889 | 0.667 | – | 6.6 | 0.014 | 0.810 |
+| 2 | Memory write rule: record every policy, norm, roster and ownership table; no inferences; re-ingested | ✅ **yes (+0.199)** | 0.983 | 0.000 | 1.000 | 1.000 | – | 8.9 | 0.018 | **0.993** |
+| 3 | Prompt: self-check each sentence against memory | ✅ yes (ceiling rule: faster and cheaper) | 0.983 | 0.000 | 1.000 | 1.000 | – | 7.5 | 0.016 | 0.993 |
+| 4 | Prompt: read every memory file in full | ❌ no (quality dropped) | 0.966 | 0.000 | 0.944 | 1.000 | – | 6.0 | 0.017 | 0.975 |
 
 ## What we see so far
 
 - **Neither version cites stale policy.** Staleness is 0 on all 11 traps for both. Supersession works in both: the memory store did it in prose, the brain did it with `truth_state: superseded` and a `supersedes` edge.
-- **The second brain retrieves more.** Baseline recall is 0.95 against 0.76, and correctness is 0.94 against 0.78. Typed concepts with one-line descriptions let the agent pick the right concept to read.
+- **The biggest win for main was at write time, not read time.** Main's baseline (0.794) lost facts because they were never written to memory. A coverage rule at ingestion took it to **0.993** in one loop. Retrieval quality is capped by what was remembered.
+- **The second brain started higher.** Baseline recall was 0.95 against 0.76, and correctness 0.94 against 0.78. Typed concepts with one-line descriptions let the agent pick the right concept to read. Its remaining misses are also write-time gaps, so loop 7 tries main's write rule.
+- **Ingestion is noisy.** Re-ingesting with the same prompt moved the second brain's composite from 0.968 to 0.924. That's why the loop keeps a 0.02 margin and why write-rule changes need a noise check.
 - **Precision is the shared weak spot.** Both baselines invent details. On the brain the cause was the agent quoting frontmatter (`last_verified: 2026-12-02`, a people page's `owner` field) as facts. One prompt rule fixed most of it (0.72 → 0.89).
 - **Batched reads won on quality, not speed.** `brain_read_many` (loop 3) kept the agent choosing what to read and reached zero invented claims on all 18 answers, for a best composite of 0.968. p50 stayed about 6 s because the model turns, not host reads, dominate a short retrieval session.
 - **The same precision rule helped main less.** Main's loop 1 raised precision to 0.89 but lost correctness, so it gained only +0.016 and was rejected by the 0.02 margin.
