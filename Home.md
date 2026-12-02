@@ -11,6 +11,7 @@ An agent that **gets sharper across sessions**. We built it at a partner hackath
 | [[The Lab]] | The hackathon brief, the goal, and the stretch goals |
 | [[The Project]] | What we built, how to run it, and real results from sessions 1 and 2 |
 | [[The Design]] | Architecture, runtime flows, memory layout, and decisions, with figures |
+| [Next Steps: Second Brain](Next-Steps-Second-Brain) | Rick's second brain (PKC + OKF) as the memory store: results, tradeoffs, stretch goals |
 
 **Quick start**
 
