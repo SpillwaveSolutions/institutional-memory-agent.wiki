@@ -84,8 +84,36 @@ Agent: Sonnet 5.5. Judge: Opus 5.5, one call per question, ground-truth docs cac
 | 3 | Prompt: self-check each sentence against memory | ✅ yes (ceiling rule: faster and cheaper) | 0.983 | 0.000 | 1.000 | 1.000 | – | 7.5 | 0.016 | 0.993 |
 | 4 | Prompt: read every memory file in full | ❌ no (quality dropped) | 0.966 | 0.000 | 0.944 | 1.000 | – | 6.0 | 0.017 | 0.975 |
 | 5 | Index: INDEX.md (file → headings), read it first | ✅ yes (ceiling rule: cheaper) | 0.983 | 0.000 | 1.000 | 1.000 | – | 6.8 | 0.013 | 0.993 |
+| 6 | Layout: fixed file per fact type (roles, teams, services, norms), re-ingested | ❌ no (precision dropped) | 0.983 | 0.000 | 0.778 | 0.944 | – | 7.0 | 0.017 | 0.938 |
+| 7 | Summaries: a current-facts.md sheet, re-ingested | ❌ no (precision dropped) | 0.983 | 0.000 | 0.889 | 0.944 | – | 6.9 | 0.019 | 0.960 |
+| 8 | Prompt: lead with the direct answer, one "Previously" line | ❌ no (3rd miss in a row) | 0.966 | 0.000 | 0.833 | 0.944 | – | 6.2 | 0.015 | 0.942 |
 
-## What we learned
+**Stopped after loop 8.** **Final config = loop 5:** coverage write rule, self-check prompt and INDEX.md. A noise-check rerun of loop 5 also scored 0.993.
+
+## Final comparison
+
+| | Main (memory store) | Second brain (PKC) |
+|---|---|---|
+| Baseline composite | 0.794 | 0.913 |
+| **Best composite** | **0.993** (loop 5) | **0.968** (loop 3) |
+| Loops run | 8 (+1 noise check) | 7 (+1 noise check) |
+| Changes kept | 3: write rule (re-ingest), self-check prompt, INDEX.md | 2: precision prompt, batched reads (`brain_read_many`) |
+| Fact recall | 0.983 | 0.949 |
+| Stale policy cited as current | 0 of 11 | 0 of 11 |
+| Precision (answers with no invented claims) | 1.000 | 1.000 |
+| Correctness | 1.000 | 0.944 |
+| p50 latency / $ per question | 6.8 s / $0.013 | 6.3 s / $0.023 |
+| Biggest single win | Write rule at ingestion: +0.199 | Precision prompt: +0.033 |
+
+**Takeaways**
+
+- **Fix memory at write time first.** Main's 0.794 → 0.993 came almost entirely from one memory-writing rule. You can't retrieve what was never written.
+- **Precision is the fragile metric.** Every rejected change on both sides (new layouts, summary sheets, context packs, answer formats, fuller notes) lost on invented claims, not on recall. More text in context gave the agent more to paraphrase loosely.
+- **Supersession held on both backends.** Zero stale citations in every loop. Typed `truth_state: superseded` in the brain and in-place prose in the memory store both worked for retrieval.
+- **The second brain started stronger but ended lower.** Its typed concepts helped on day one (0.913 against 0.794). Main overtook it after the write rule. Main's rule raised the brain's recall to match (loop 7, 0.983) but hurt precision, so the brain's write path is the next thing to tune.
+- **The stop rule and noise checks earned their keep.** Several changes looked good on one metric (faster, cheaper or higher recall) and were rejected on the composite. Re-ingesting with the same prompt alone moved the brain from 0.968 to 0.924, which is why the 0.02 keep margin exists.
+
+## What we learned (during the loops)
 
 - **Neither version cites stale policy.** Staleness is 0 on all 11 traps for both. Supersession works in both: the memory store did it in prose, the brain did it with `truth_state: superseded` and a `supersedes` edge.
 - **The biggest win for main was at write time, not read time.** Main's baseline (0.794) lost facts because they were never written to memory. A coverage rule at ingestion took it to **0.993** in one loop. Retrieval quality is capped by what was remembered.
