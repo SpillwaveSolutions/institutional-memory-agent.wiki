@@ -1,6 +1,6 @@
 # Retrieval Evals: two memory backends, one eval, self-improvement loops
 
-> **Status:** second-brain loop **finished** (stop rule hit after loop 7, best composite 0.968). Main loop still running (best 0.993). Updated 2026-12-02.
+> **Status: final.** Both loops stopped by the stop rule. Main: best **0.993** (from 0.794). Second brain: best **0.968** (from 0.913). Updated 2026-12-03.
 
 ## The self-improving loop
 
